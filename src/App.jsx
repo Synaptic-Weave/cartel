@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { GameProvider, useGame } from './context/GameContext';
 import Navigation from './components/Navigation';
 import LoginView from './views/LoginView';
@@ -7,6 +7,7 @@ import Dashboard from './views/Dashboard';
 import PropertiesHUD from './views/PropertiesHUD';
 import MarketTerminal from './components/MarketTerminal';
 import CrewView from './views/CrewView';
+import ManagementView from './views/ManagementView';
 import { 
   Map, 
   Warehouse, 
@@ -14,7 +15,7 @@ import {
   Users, 
   Flame, 
   HandMetal,
-  DollarSign
+  Settings
 } from 'lucide-react';
 
 function AppContent() {
@@ -39,7 +40,7 @@ function AppContent() {
   // Reset tab to dashboard on profile switch to ensure new accounts start tutorial correctly
   useEffect(() => {
     setActiveTab('dashboard');
-  }, [username]);
+  }, [username, setActiveTab]);
 
   const handleBribeSubmit = (e) => {
     e.preventDefault();
@@ -122,6 +123,26 @@ function AppContent() {
             >
               <Users size={14} />
               <span>SYNDICATE CREW</span>
+            </button>
+
+            {/* System Admin Tab */}
+            <button
+              id="tab-management"
+              onClick={() => setActiveTab('management')}
+              className={`btn-faction ${activeTab === 'management' ? 'active' : ''} ${activeTab !== 'management' ? 'pulse-pink' : ''}`}
+              disabled={isTutorialActive}
+              data-faction="riderz"
+              style={{ 
+                padding: '8px 16px', 
+                fontSize: '0.8rem',
+                borderColor: activeTab === 'management' ? 'var(--accent-pink)' : 'rgba(255, 0, 127, 0.25)',
+                boxShadow: activeTab === 'management' ? 'var(--shadow-neon-pink)' : 'none',
+                color: activeTab === 'management' ? 'var(--accent-pink)' : '#fff'
+              }}
+            >
+              <span style={{ display: 'inline-block', width: '6px', height: '6px', borderRadius: '50%', background: 'var(--accent-pink)', marginRight: '2px' }} className="pulse-pink" />
+              <Settings size={14} className={activeTab === 'management' ? 'text-glow-pink' : ''} />
+              <span>SYSTEM ADMIN CONSOLE</span>
             </button>
 
           </div>
@@ -219,6 +240,7 @@ function AppContent() {
           </div>
         )}
         {activeTab === 'crew' && <CrewView />}
+        {activeTab === 'management' && <ManagementView />}
       </main>
 
     </div>

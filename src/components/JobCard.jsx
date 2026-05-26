@@ -1,13 +1,11 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useGame } from '../context/GameContext';
-import { calculateJobSuccessChance } from '../utils/gameMath';
+import { HeistEngine } from '../domain/services/HeistEngine.js';
 import { 
   Clock, 
   DollarSign, 
   Flame, 
   Sparkles, 
-  ShieldAlert, 
-  TrendingUp, 
   UserCheck, 
   Dice5,
   ThumbsUp,
@@ -60,8 +58,8 @@ export default function JobCard({ job }) {
   // Filter available crew members who are active and not guarding a base
   const availableCrew = affiliates.filter(a => a.state === 'active' && a.assignedPropertyId === null);
   
-  // Calculate success rates
-  const successCalculation = calculateJobSuccessChance(
+  const heistEngine = new HeistEngine();
+  const successCalculation = heistEngine.calculateSuccessChance(
     job.baseSuccess, 
     heat, 
     availableCrew, 
@@ -85,16 +83,23 @@ export default function JobCard({ job }) {
     setRollResult(null);
 
     // Simulate dice-rolling tension for 1.2 seconds!
-    setTimeout(() => {
-      const outcome = runJob(job);
-      setIsRolling(false);
-      setRollResult(outcome ? 'success' : 'failure');
-      setShowResultOverlay(true);
+    setTimeout(async () => {
+      // Dispatch async runJob (which resolves a promise from PlayerActor/CloudFunction)
+      try {
+        const result = await runJob(job);
+        // The backend executeHeist returns an object: { success, roll, outcomeResult }
+        setIsRolling(false);
+        setRollResult(result && result.success ? 'success' : 'failure');
+        setShowResultOverlay(true);
 
-      // Auto clear overlay in 2.5 seconds
-      setTimeout(() => {
-        setShowResultOverlay(false);
-      }, 2500);
+        // Auto clear overlay in 2.5 seconds
+        setTimeout(() => {
+          setShowResultOverlay(false);
+        }, 2500);
+      } catch {
+        setIsRolling(false);
+        addLog(`Network Error: Job execution failed to sync with mainframe.`);
+      }
     }, 1200);
   };
 

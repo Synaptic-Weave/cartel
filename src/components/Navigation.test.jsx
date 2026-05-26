@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // Define Firebase mocks BEFORE importing GameContext
@@ -26,7 +25,7 @@ vi.mock('firebase/firestore', () => {
           if (saved) {
             try {
               store[path] = JSON.parse(saved);
-            } catch (e) {}
+            } catch { /* ignore */ }
           }
         }
       }

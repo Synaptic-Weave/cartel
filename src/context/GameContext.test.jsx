@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { doc, setDoc } from 'firebase/firestore';
 
 // Define Firebase mocks BEFORE importing GameContext
 vi.mock('firebase/app', () => ({
@@ -47,6 +48,23 @@ vi.mock('firebase/firestore', () => {
 
   return {
     getFirestore: vi.fn(() => ({})),
+    collection: vi.fn((db, coll) => ({ path: coll })),
+    getDocs: vi.fn(async (colRef) => {
+      const pathPrefix = `${colRef.path}/`;
+      const docs = [];
+      for (const [key, val] of Object.entries(store)) {
+        if (key.startsWith(pathPrefix)) {
+          const docId = key.substring(pathPrefix.length);
+          docs.push({
+            id: docId,
+            data: () => val
+          });
+        }
+      }
+      return {
+        forEach: (callback) => docs.forEach(callback)
+      };
+    }),
     doc: vi.fn((db, coll, path) => ({ path: `${coll}/${path}` })),
     serverTimestamp: vi.fn(() => new Date().toISOString()),
     Timestamp: {
@@ -107,7 +125,7 @@ vi.mock('../config/firebase', () => ({
 }));
 
 import { render, act } from '@testing-library/react';
-import { GameProvider, useGame } from './GameContext';
+import { GameProvider, useGame, PROPERTY_TYPES } from './GameContext';
 
 // Robust in-memory localStorage mock for testing environment isolation
 const localStorageMock = (() => {
@@ -136,6 +154,14 @@ function GameTester({ consumer }) {
 
 describe('GameContext Onboarding Tutorial & Story 3 Integration', () => {
   beforeEach(() => {
+    // Restore default PROPERTY_TYPES to prevent cross-test module contamination
+    for (const key of Object.keys(PROPERTY_TYPES)) {
+      delete PROPERTY_TYPES[key];
+    }
+    PROPERTY_TYPES.LAUNDROMAT = { name: 'Laundromat Front', cost: 8000, passiveIncome: 200, heatGeneration: 0, baseDefense: 10, icon: 'Wash' };
+    PROPERTY_TYPES.DRUGLAB = { name: 'Chemical Chemistry Lab', cost: 15000, passiveIncome: 650, heatGeneration: 3, baseDefense: 5, icon: 'Flask' };
+    PROPERTY_TYPES.SAFEHOUSE = { name: 'Syndicate Safehouse HQ', cost: 30000, passiveIncome: 0, heatGeneration: -2, baseDefense: 25, icon: 'Shield' };
+
     // Clear localStorage before each test to guarantee data isolation
     window.localStorage.clear();
     vi.restoreAllMocks();
@@ -614,6 +640,77 @@ describe('GameContext Onboarding Tutorial & Story 3 Integration', () => {
     vi.useRealTimers();
   });
 
+  it('should support dynamic property spec catalogs, custom blueprint modifiers, passive juice, and custom cash caps in tickGameLocal', async () => {
+    vi.useFakeTimers();
+    let contextValues = null;
+    render(
+      <GameProvider>
+        <GameTester consumer={(val) => { contextValues = val; return null; }} />
+      </GameProvider>
+    );
+
+    // Set up a custom spec "ICECREAMTRUCK" with cost 5000, income 150, heat 1, defense 10, juice 2, maxAccumulatedCash 3000
+    const customSpec = {
+      id: 'ICECREAMTRUCK',
+      name: 'Ice Cream Truck Front',
+      cost: 5000,
+      passiveIncome: 150,
+      heatGeneration: 1,
+      baseDefense: 10,
+      icon: 'Truck',
+      juiceGeneration: 2,
+      maxAccumulatedCash: 3000
+    };
+
+    // Update / Register specification in context (which updates the database and in-place PROPERTY_TYPES)
+    await act(async () => {
+      await contextValues.updatePropertySpecification(customSpec);
+    });
+
+    // Verify it added to our state and exported PROPERTY_TYPES in-place
+    expect(PROPERTY_TYPES.ICECREAMTRUCK).toBeDefined();
+    expect(PROPERTY_TYPES.ICECREAMTRUCK.name).toBe('Ice Cream Truck Front');
+    expect(PROPERTY_TYPES.ICECREAMTRUCK.juiceGeneration).toBe(2);
+    expect(PROPERTY_TYPES.ICECREAMTRUCK.maxAccumulatedCash).toBe(3000);
+
+    // Place an ice cream truck property and configure starting state
+    act(() => {
+      contextValues.setIsPremium(false);
+      contextValues.setTurns(50);
+      contextValues.setSecondsUntilNextTurn(1);
+      contextValues.setDistrictJuice({ slums: 10, docks: 0, redlight: 0, industrial: 0, downtown: 0, marina: 0 });
+      contextValues.setHeat(10);
+      contextValues.setProperties([
+        {
+          id: 'prop_icecream_test',
+          name: 'Ice Cream Truck Test',
+          districtId: 'slums',
+          type: 'ICECREAMTRUCK',
+          defenseRating: 10,
+          upgrades: { guards: 0, reinforcedDoors: false, cctv: false },
+          accumulatedCash: 2900,
+          activeGuardAffiliateId: null
+        }
+      ]);
+    });
+
+    // Advance 1 second (1 turn tick) - passiveIncome is $150 per tick, capped at $3000
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    // 1. Check custom cash cap of $3,000 (accumulatedCash was 2900, income was 150, so capped at 3000)
+    expect(contextValues.properties[0].accumulatedCash).toBe(3000);
+
+    // 2. Check passive juice generation of +2/T (slums was 10, should become 12)
+    expect(contextValues.districtJuice.slums).toBe(12);
+
+    // 3. Heat should decay by -1 and gain +1 from ICECREAMTRUCK, net change of 0 (heat was 10, should stay 10)
+    expect(contextValues.heat).toBe(10);
+
+    vi.useRealTimers();
+  });
+
   describe('Command Validation & Transactions (Task 13.1)', () => {
     it('should validate travel (movePlayer) requirement of turns and respect juice', () => {
       let contextValues = null;
@@ -746,5 +843,367 @@ describe('GameContext Onboarding Tutorial & Story 3 Integration', () => {
       expect(contextValues.cargo.precursors).toBe(20);
       expect(contextValues.money).toBe(9900); // 10000 - 100
     });
+
+    it('should fall back to safe default parameters gracefully when Firestore transaction reads a document missing optional arrays/objects', async () => {
+      // Mock player document having absolutely minimal data (missing logs, districtJuice, cargo, properties, affiliates, rivals, etc.)
+      const mockPlayerDoc = {
+        isPremium: false,
+        isTutorialActive: false,
+        money: 5000,
+        turns: 10,
+        heat: 0,
+        activeDistrict: 'slums'
+      };
+
+      const key = 'focused_hertz_FreshMockUser_99_game_state';
+      window.localStorage.setItem(key, JSON.stringify(mockPlayerDoc));
+
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      // Switch to the fresh username to prevent reading cached mock firestore data
+      act(() => {
+        contextValues.setUsername('FreshMockUser_99');
+      });
+
+      // Overwrite mock firestore with the minimal player document
+      await setDoc(doc({}, 'players', 'FreshMockUser_99'), mockPlayerDoc);
+
+      // 1. Try traveling (which needs districtJuice and logs)
+      let travelResult = null;
+      await act(async () => {
+        travelResult = await contextValues.travelDistrictFirestore('docks');
+      });
+      // Should not throw, and since we have 0 juice and docks needs 15, it should write an access denied log into the fallback logs array
+      expect(travelResult).toBe(false);
+
+      // 2. Try buying cargo (which needs cargo and logs)
+      let buyCargoResult = null;
+      await act(async () => {
+        buyCargoResult = await contextValues.buyCargoFirestore('precursors', 1, 100);
+      });
+      // Should successfully buy since we have $5000 and cargo defaults to {}, and empty logs will fallback safely
+      expect(buyCargoResult).toBe(true);
+
+      // 3. Try claimPropertyCashFirestore (which needs properties, logs)
+      let claimResult = null;
+      await act(async () => {
+        claimResult = await contextValues.claimPropertyCashFirestore('prop_hq');
+      });
+      // Should not crash and should return false cleanly because prop_hq is missing from properties array
+      expect(claimResult).toBe(false);
+
+      // Clean up localStorage
+      window.localStorage.removeItem(key);
+    });
+  });
+
+  describe('Onboarding Tutorial Step Transitions (A.I.D.A.)', () => {
+    it('should advance from smuggling_arbitrage to contract_deck when purchasing 2 precursors', () => {
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      act(() => {
+        contextValues.startTutorial();
+        contextValues.setTutorialStep('smuggling_arbitrage');
+      });
+
+      expect(contextValues.tutorialStep).toBe('smuggling_arbitrage');
+
+      // Attempt to buy a restricted commodity under smuggling_arbitrage (e.g. stims)
+      let buySuccess = false;
+      act(() => {
+        buySuccess = contextValues.buyCargo('stims', 2, 100);
+      });
+      expect(buySuccess).toBe(false);
+      expect(contextValues.tutorialStep).toBe('smuggling_arbitrage');
+
+      // Successfully buy precursors (qty: 2)
+      act(() => {
+        buySuccess = contextValues.buyCargo('precursors', 2, 100);
+      });
+      expect(buySuccess).toBe(true);
+      expect(contextValues.tutorialStep).toBe('contract_deck');
+      expect(contextValues.cargo.precursors).toBe(2);
+    });
+
+    it('should advance from contract_deck to established_fronts when executing a job', () => {
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      act(() => {
+        contextValues.startTutorial();
+        contextValues.setTutorialStep('contract_deck');
+      });
+
+      expect(contextValues.tutorialStep).toBe('contract_deck');
+
+      // Execute a job successfully
+      let jobSuccess = false;
+      act(() => {
+        jobSuccess = contextValues.runJob({
+          title: 'Starter Heist',
+          turnsCost: 3,
+          rewards: { money: 1500, juice: 10, heat: 5 }
+        });
+      });
+
+      expect(jobSuccess).toBe(true);
+      expect(contextValues.tutorialStep).toBe('established_fronts');
+      expect(contextValues.money).toBe(13500); // Starter 12000 + 1500
+      expect(contextValues.turns).toBe(47); // 50 - 3
+      expect(contextValues.properties.find(p => p.id === 'prop_hq').accumulatedCash).toBe(1500);
+    });
+
+    it('should advance from established_fronts to heat_mitigation when claiming cash from HQ', () => {
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      act(() => {
+        contextValues.startTutorial();
+        contextValues.setTutorialStep('established_fronts');
+        // Manually mock prop_hq having cash accumulated from previous steps
+        contextValues.setProperties([
+          {
+            id: 'prop_hq',
+            name: 'Starter Safehouse HQ',
+            districtId: 'slums',
+            type: 'SAFEHOUSE',
+            defenseRating: 25,
+            upgrades: { guards: 0, reinforcedDoors: false, cctv: false },
+            accumulatedCash: 1500,
+            activeGuardAffiliateId: null
+          }
+        ]);
+      });
+
+      expect(contextValues.tutorialStep).toBe('established_fronts');
+
+      // Claim cash from a non-hq property should be restricted or do nothing
+      act(() => {
+        contextValues.claimPropertyCash('prop_other');
+      });
+      expect(contextValues.tutorialStep).toBe('established_fronts');
+
+      // Claim cash from Safehouse HQ
+      act(() => {
+        contextValues.claimPropertyCash('prop_hq');
+      });
+
+      expect(contextValues.tutorialStep).toBe('heat_mitigation');
+      expect(contextValues.money).toBe(13500); // 12000 + 1500
+      expect(contextValues.properties.find(p => p.id === 'prop_hq').accumulatedCash).toBe(0);
+    });
+
+    it('should advance from heat_mitigation to master_freedom when paying bribe', () => {
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      act(() => {
+        contextValues.startTutorial();
+        contextValues.setTutorialStep('heat_mitigation');
+        contextValues.setHeat(40);
+        contextValues.setMoney(10000);
+      });
+
+      expect(contextValues.tutorialStep).toBe('heat_mitigation');
+
+      // Bribe cops
+      let bribeSuccess = false;
+      act(() => {
+        bribeSuccess = contextValues.bribeCops(800);
+      });
+
+      expect(bribeSuccess).toBe(true);
+      expect(contextValues.tutorialStep).toBe('master_freedom');
+      expect(contextValues.money).toBe(9200);
+      expect(contextValues.heat).toBe(30); // 40 - (800 / 80)
+    });
+  });
+
+  describe('Story 4: Dynamic Property Specs & High-Tech Admin Management View', () => {
+    beforeEach(() => {
+      window.localStorage.clear();
+      vi.restoreAllMocks();
+    });
+
+    it('should fall back gracefully to default specifications when the database is empty', async () => {
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      // Verify that propertySpecsCatalog is initialized with the default types on mount
+      expect(contextValues.propertySpecsCatalog.LAUNDROMAT).toBeDefined();
+      expect(contextValues.propertySpecsCatalog.LAUNDROMAT.passiveIncome).toBe(200);
+      expect(contextValues.propertySpecsCatalog.DRUGLAB.passiveIncome).toBe(650);
+    });
+
+    it('should successfully update and execute custom property specifications and ticks', async () => {
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      // 1. Update the Laundromat spec to increase passive income from 200 to 300
+      await act(async () => {
+        await contextValues.updatePropertySpecification({
+          id: 'LAUNDROMAT',
+          name: 'Laundromat Front',
+          cost: 8000,
+          passiveIncome: 300,
+          heatGeneration: 0,
+          baseDefense: 10,
+          icon: 'Wash',
+          juiceGeneration: 0,
+          maxAccumulatedCash: 2500
+        });
+      });
+
+      // Assert specification is synced in catalog
+      expect(contextValues.propertySpecsCatalog.LAUNDROMAT.passiveIncome).toBe(300);
+
+      // 2. Setup a player with a Laundromat front in the Slums and skip tutorial
+      act(() => {
+        contextValues.startTutorial();
+        contextValues.skipTutorial();
+        contextValues.setRivals([]); // Disable rival raids!
+        contextValues.setProperties([
+          {
+            id: 'prop_laundromat_test',
+            name: 'Slums Clean Wash',
+            districtId: 'slums',
+            type: 'LAUNDROMAT',
+            defenseRating: 10,
+            upgrades: { guards: 0, reinforcedDoors: false, cctv: false },
+            accumulatedCash: 0,
+            activeGuardAffiliateId: null
+          }
+        ]);
+      });
+
+      // Verify passiveIncome was 0 initially
+      expect(contextValues.properties[0].accumulatedCash).toBe(0);
+
+      // 3. Tick turns and verify that Laundromat yields $300 per turn ticked
+      // Mock Math.random to guarantee job success
+      const originalRandom = Math.random;
+      Math.random = () => 0;
+
+      act(() => {
+        contextValues.runJob({
+          title: 'Quick Deal',
+          turnsCost: 1,
+          baseSuccess: 100,
+          rewards: { money: 100, juice: 0, heat: 0 }
+        });
+      });
+
+      Math.random = originalRandom;
+
+      // Assert accumulatedCash has yield of $300 for 1 turn
+      const laundromat = contextValues.properties.find(p => p.id === 'prop_laundromat_test');
+      expect(laundromat.accumulatedCash).toBe(300);
+    });
+
+    it('should support registering a brand-new specification, yielding custom respect juice and respecting custom cash caps', async () => {
+      let contextValues = null;
+      render(
+        <GameProvider>
+          <GameTester consumer={(val) => { contextValues = val; return null; }} />
+        </GameProvider>
+      );
+
+      // 1. Register a custom Property Specification: "Ice Cream Truck"
+      await act(async () => {
+        await contextValues.updatePropertySpecification({
+          id: 'ICECREAM_TRUCK',
+          name: 'Ice Cream Truck',
+          cost: 5000,
+          passiveIncome: 150,
+          heatGeneration: 1,
+          baseDefense: 5,
+          icon: 'Truck',
+          juiceGeneration: 2,
+          maxAccumulatedCash: 3000
+        });
+      });
+
+      // Assert custom spec is defined in catalog
+      expect(contextValues.propertySpecsCatalog.ICECREAM_TRUCK).toBeDefined();
+      expect(contextValues.propertySpecsCatalog.ICECREAM_TRUCK.juiceGeneration).toBe(2);
+      expect(contextValues.propertySpecsCatalog.ICECREAM_TRUCK.maxAccumulatedCash).toBe(3000);
+
+      // 2. Establish an Ice Cream Truck front in the Slums and skip tutorial
+      act(() => {
+        contextValues.startTutorial();
+        contextValues.skipTutorial();
+        contextValues.setRivals([]); // Disable rival raids!
+        contextValues.setDistrictJuice({ slums: 20, docks: 0, redlight: 0, industrial: 0, downtown: 0, marina: 0 });
+        contextValues.setProperties([
+          {
+            id: 'prop_icecream_test',
+            name: 'Slums Ice Cream',
+            districtId: 'slums',
+            type: 'ICECREAM_TRUCK',
+            defenseRating: 5,
+            upgrades: { guards: 0, reinforcedDoors: false, cctv: false },
+            accumulatedCash: 2800,
+            activeGuardAffiliateId: null
+          }
+        ]);
+      });
+
+      expect(contextValues.districtJuice.slums).toBe(20);
+
+      // 3. Tick turns (e.g. running a job of 2 turns)
+      // Mock Math.random to guarantee job success
+      const originalRandom = Math.random;
+      Math.random = () => 0;
+
+      act(() => {
+        contextValues.runJob({
+          title: 'Medium Deal',
+          turnsCost: 2,
+          baseSuccess: 100,
+          rewards: { money: 100, juice: 0, heat: 0 }
+        });
+      });
+
+      Math.random = originalRandom;
+
+      // Assert Slums districtJuice incremented by 2 per turn ticked (2 turns * 2 juice/turn = +4 juice)
+      // Initial was 20, so 20 + 4 = 24
+      expect(contextValues.districtJuice.slums).toBe(24);
+
+      // Assert accumulatedCash generated is capped strictly at $3000 (Initial 2800 + 150 * 2 = 3100 -> capped at 3000)
+      const truck = contextValues.properties.find(p => p.id === 'prop_icecream_test');
+      expect(truck.accumulatedCash).toBe(3000);
+    });
   });
 });
+

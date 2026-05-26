@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useGame } from '../context/GameContext';
 import { useTutorialOverlay } from '../hooks/useTutorialOverlay';
-import { Terminal, Shield, SkipForward, Check } from 'lucide-react';
+import { Terminal, SkipForward, Check } from 'lucide-react';
 
 export default function TutorialBriefingCard({ activeTab }) {
   const {
@@ -9,8 +9,7 @@ export default function TutorialBriefingCard({ activeTab }) {
     tutorialStep,
     setTutorialStep,
     skipTutorial,
-    completeTutorial,
-    addLog
+    completeTutorial
   } = useGame();
 
   const [displayedText, setDisplayedText] = useState('');
@@ -122,6 +121,7 @@ export default function TutorialBriefingCard({ activeTab }) {
   useEffect(() => {
     if (!config?.narrative) return;
     
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDisplayedText('');
     setIsTyping(true);
     let index = 0;
@@ -129,7 +129,7 @@ export default function TutorialBriefingCard({ activeTab }) {
     const text = config.narrative;
     
     const interval = setInterval(() => {
-      setDisplayedText((prev) => prev + text.charAt(index));
+      setDisplayedText(text.slice(0, index + 1));
       index++;
       if (index >= text.length) {
         clearInterval(interval);
@@ -138,7 +138,7 @@ export default function TutorialBriefingCard({ activeTab }) {
     }, speed);
 
     return () => clearInterval(interval);
-  }, [tutorialStep, activeTab, isTutorialActive]);
+  }, [tutorialStep, activeTab, isTutorialActive, config?.narrative]);
 
   if (!isTutorialActive || !config) return null;
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from "react";
 import { useGame, PROPERTY_TYPES } from '../context/GameContext';
 import { 
   Warehouse, 
@@ -6,9 +6,9 @@ import {
   Coins, 
   ShieldCheck, 
   Flame, 
-  DollarSign, 
+   
   Cctv, 
-  Lock, 
+   
   Plus,
   Users
 } from 'lucide-react';
@@ -23,7 +23,7 @@ export default function PropertiesHUD() {
     upgradePropertyDefense,
     assignCrewToGuard,
     affiliates,
-    addLog,
+    
     isTutorialActive,
     tutorialStep
   } = useGame();

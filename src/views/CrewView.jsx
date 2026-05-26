@@ -1,15 +1,15 @@
-import React from 'react';
+
 import { useGame } from '../context/GameContext';
 import { 
   Users, 
-  ShieldAlert, 
+   
   Heart, 
-  Activity, 
-  UserCheck, 
+   
+   
   Trash2, 
   Briefcase, 
   Scale, 
-  DollarSign 
+  
 } from 'lucide-react';
 
 export default function CrewView() {
@@ -20,7 +20,6 @@ export default function CrewView() {
     releaseAffiliate,
     cureAffiliate,
     money,
-    addLog
   } = useGame();
 
   const handleHireCrew = (template) => {

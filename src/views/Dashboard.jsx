@@ -1,9 +1,8 @@
-import React from 'react';
 import { useGame } from '../context/GameContext';
 import Map from '../components/Map';
 import JobCard, { REGIONAL_JOB_DECK } from '../components/JobCard';
 import { 
-  Flame, 
+   
   Tv, 
   Users, 
   ShieldAlert, 
@@ -29,7 +28,7 @@ export default function Dashboard() {
 
   const districtJobs = REGIONAL_JOB_DECK[activeDistrict] || [];
 
-  const handleRaidRival = (rivalId, rivalName) => {
+  const handleRaidRival = (rivalId) => {
     if (turns < 5) {
       addLog(`Raid Denied: Select smaller crimes or wait to accumulate more turns.`);
       return;

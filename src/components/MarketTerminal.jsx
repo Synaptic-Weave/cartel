@@ -1,6 +1,6 @@
-import React from 'react';
 import { useGame } from '../context/GameContext';
-import { getCommodityPricesForDistrict, COMMODITY_DETAILS } from '../utils/gameMath';
+import { MarketEngine } from '../domain/services/MarketEngine.js';
+import { CargoSpec } from '../domain/models/Specifications/CargoSpec.js';
 import { 
   TrendingUp, 
   TrendingDown, 
@@ -18,15 +18,17 @@ export default function MarketTerminal() {
     buyCargo,
     sellCargo,
     turnCount,
-    addLog,
     isTutorialActive,
     tutorialStep
   } = useGame();
 
   const isPrecursorBuyFocus = isTutorialActive && tutorialStep === 'smuggling_arbitrage';
 
+  const COMMODITY_DETAILS = CargoSpec.getCatalog();
+  
   // Fetch local dynamic prices for the selected district
-  const localPrices = getCommodityPricesForDistrict(activeDistrict, turnCount);
+  const marketEngine = new MarketEngine();
+  const localPrices = marketEngine.getCommodityPricesForDistrict(activeDistrict, turnCount);
 
   // Calculate current cargo fill-rate
   const currentCargoCount = Object.values(cargo).reduce((a, b) => a + b, 0);

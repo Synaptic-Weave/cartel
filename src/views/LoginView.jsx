@@ -71,13 +71,13 @@ export default function LoginView({ onLoginComplete }) {
           userCredential = await createUserWithEmailAndPassword(auth, email, passwordInput);
         } catch (authError) {
           if (authError.code === 'auth/email-already-in-use') {
-            throw new Error("CONNECTION REJECTED: Mainframe link already established for this username.");
+            throw new Error("CONNECTION REJECTED: Mainframe link already established for this username.", { cause: authError });
           } else if (authError.code === 'auth/weak-password') {
-            throw new Error("SECURITY FAILURE: Passcode strength index below underworld safety threshold.");
+            throw new Error("SECURITY FAILURE: Passcode strength index below underworld safety threshold.", { cause: authError });
           } else if (authError.code === 'auth/invalid-email') {
-            throw new Error("UPLINK ERROR: Username formatting is incompatible with decryption nodes.");
+            throw new Error("UPLINK ERROR: Username formatting is incompatible with decryption nodes.", { cause: authError });
           } else {
-            throw new Error(`UPLINK ERROR: Gateway connection failed. Code: ${authError.code}`);
+            throw new Error(`UPLINK ERROR: Gateway connection failed. Code: ${authError.code}`, { cause: authError });
           }
         }
 
@@ -127,7 +127,7 @@ export default function LoginView({ onLoginComplete }) {
           } catch (cleanError) {
             console.error("Cleanup failure:", cleanError);
           }
-          throw new Error(`INIT ERROR: Player dossier serialization failed. ${profileError.message}`);
+          throw new Error(`INIT ERROR: Player dossier serialization failed. ${profileError.message}`, { cause: profileError });
         }
 
         // Apply starting faction reputation bonus
@@ -155,9 +155,9 @@ export default function LoginView({ onLoginComplete }) {
             authError.code === 'auth/user-not-found' || 
             authError.code === 'auth/invalid-credential'
           ) {
-            throw new Error("UPLINK ERROR: Security clearance denied. Credential mismatch.");
+            throw new Error("UPLINK ERROR: Security clearance denied. Credential mismatch.", { cause: authError });
           } else {
-            throw new Error(`ACCESS DENIED: Gateway authorization failed. Code: ${authError.code}`);
+            throw new Error(`ACCESS DENIED: Gateway authorization failed. Code: ${authError.code}`, { cause: authError });
           }
         }
 

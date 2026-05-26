@@ -28,8 +28,8 @@ export function useTutorialOverlay(targetSelector, placement = 'bottom', active 
       const vw = window.innerWidth;
       const vh = window.innerHeight;
 
-      let computedTop = 0;
-      let computedLeft = 0;
+      let computedTop;
+      let computedLeft;
       let actualPlacement = placement;
 
       // 1. Auto-flipping logic to prevent vertical clipping

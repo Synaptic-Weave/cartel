@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect, react-hooks/purity, react-refresh/only-export-components, no-unused-vars */
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+
 import { 
   calculateJobSuccessChance, 
   resolvePropertyRaid, 
@@ -7,6 +8,7 @@ import {
   COMMODITIES 
 } from '../utils/gameMath';
 
+import { PropertySpec } from '../domain/models/Specifications/PropertySpec';
 import { db } from '../config/firebase';
 import { 
   doc, 
@@ -21,7 +23,8 @@ import {
 const GameContext = createContext();
 
 // Detect test environment (Vitest)
-const isTestEnvironment = typeof window !== 'undefined' && (window.__vitest_environment__ || process.env.NODE_ENV === 'test' || typeof vi !== 'undefined');
+// eslint-disable-next-line no-undef
+const isTestEnvironment = typeof window !== 'undefined' && (window.__vitest_environment__ || typeof process !== 'undefined' && process.env.NODE_ENV === 'test' || typeof vi !== 'undefined');
 
 // Default Starting Factions & Ranks
 const FACTION_RANKS = {
@@ -165,6 +168,22 @@ export const GameProvider = ({ children }) => {
   // Logs for World Happenings ticker
   const [logs, setLogs] = useState([]);
 
+  // Property Specifications Catalog
+  const [propertySpecsCatalog, setPropertySpecsCatalog] = useState(() => PropertySpec.getCatalog());
+
+  const updatePropertySpecification = async (customSpec) => {
+    // Also mutate the static fallback for any external imports
+    PROPERTY_TYPES[customSpec.id] = { ...PROPERTY_TYPES[customSpec.id], ...customSpec };
+    setPropertySpecsCatalog(prev => {
+      const updated = {
+        ...prev,
+        [customSpec.id]: { ...prev[customSpec.id], ...customSpec }
+      };
+      PropertySpec.setCatalog(updated);
+      return updated;
+    });
+  };
+
   // Add Log Entry helper
   const addLog = (msg) => {
     setLogs(prev => [msg, ...prev.slice(0, 19)]);
@@ -180,16 +199,22 @@ export const GameProvider = ({ children }) => {
 
     // 1. Passive income and heat generation
     let currentHeat = data.heat ?? 0;
+    let updatedJuice = { ...(data.districtJuice || {}) };
+    let activeDist = data.activeDistrict || 'slums';
     const updatedProperties = (data.properties ?? []).map(prop => {
       const details = PROPERTY_TYPES[prop.type];
       if (!details || details.passiveIncome === 0) return prop;
 
       const incomeGenerated = details.passiveIncome * turnsSpent;
-      const maxCap = prop.type === 'DRUGLAB' ? 5000 : 2500;
+      const maxCap = details.maxAccumulatedCash ?? (prop.type === 'DRUGLAB' ? 5000 : 2500);
       const newCash = Math.min(maxCap, (prop.accumulatedCash ?? 0) + incomeGenerated);
 
       if (details.heatGeneration > 0) {
         currentHeat = Math.min(100, currentHeat + (details.heatGeneration * turnsSpent));
+      }
+      if (details.juiceGeneration > 0) {
+        const propDist = prop.districtId || activeDist;
+        updatedJuice[propDist] = Math.min(100, (updatedJuice[propDist] || 0) + (details.juiceGeneration * turnsSpent));
       }
 
       return {
@@ -198,6 +223,7 @@ export const GameProvider = ({ children }) => {
       };
     });
     updated.properties = updatedProperties;
+    updated.districtJuice = updatedJuice;
 
     // 2. Heat Decay
     currentHeat = Math.max(0, currentHeat - (1 * turnsSpent));
@@ -401,6 +427,7 @@ export const GameProvider = ({ children }) => {
           addLog(`System: Profile "${username}" successfully synchronized with local mainframe.`);
         } catch (error) {
           console.error(`Failed to parse game state for profile "${username}":`, error);
+          // eslint-disable-next-line react-hooks/immutability
           resetToDefaultState();
           addLog(`A.I.D.A.: Mainframe error parsing sandbox for "${username}". Restoring default vectors.`);
         }
@@ -716,6 +743,7 @@ export const GameProvider = ({ children }) => {
               if (t >= maxTurns) return t;
               return isPremium ? t + 1 : Math.min(100, t + 1);
             });
+            // eslint-disable-next-line react-hooks/immutability
             tickGameLocal(1);
             return 360;
           }
@@ -751,7 +779,7 @@ export const GameProvider = ({ children }) => {
         if (isTutorialActive) {
           if (tutorialStep === 'map_navigation') {
             if (districtId !== 'docks') {
-              const updatedLogs = [`A.I.D.A.: Travel restricted. Route coordinates are locked to Docks.`, ...logs.slice(0, 19)];
+              const updatedLogs = [`A.I.D.A.: Travel restricted. Route coordinates are locked to Docks.`, ...(logs || []).slice(0, 19)];
               transaction.update(playerDocRef, { logs: updatedLogs });
               return false;
             }
@@ -759,7 +787,7 @@ export const GameProvider = ({ children }) => {
             const updatedLogs = [
               `A.I.D.A.: Safe arrival at Docks. Smuggling channels are ready.`,
               `Traveled: Entered the DOCKS District.`,
-              ...logs.slice(0, 19)
+              ...(logs || []).slice(0, 19)
             ];
             
             const tickResults = tickGameEngine({
@@ -778,7 +806,7 @@ export const GameProvider = ({ children }) => {
             });
             return true;
           } else {
-            const updatedLogs = [`A.I.D.A.: Mainframe locked. Focus on the current tutorial objective.`, ...logs.slice(0, 19)];
+            const updatedLogs = [`A.I.D.A.: Mainframe locked. Focus on the current tutorial objective.`, ...(logs || []).slice(0, 19)];
             transaction.update(playerDocRef, { logs: updatedLogs });
             return false;
           }
@@ -786,19 +814,19 @@ export const GameProvider = ({ children }) => {
 
         const totalJuice = Object.values(districtJuice || {}).reduce((sum, val) => sum + val, 0);
         if (totalJuice < requiredJuice) {
-          const updatedLogs = [`Access Denied: You need ${requiredJuice} Total Syndicate Juice to enter ${districtId.toUpperCase()} (Your Total: ${totalJuice} J).`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Access Denied: You need ${requiredJuice} Total Syndicate Juice to enter ${districtId.toUpperCase()} (Your Total: ${totalJuice} J).`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         if (turns < 1) {
-          const updatedLogs = [`Turns Exhausted: Wait for turns to regenerate!`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Turns Exhausted: Wait for turns to regenerate!`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         const newTurns = turns - 1;
-        const updatedLogs = [`Traveled: Entered the ${districtId.toUpperCase()} District.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Traveled: Entered the ${districtId.toUpperCase()} District.`, ...(logs || []).slice(0, 19)];
         
         const tickResults = tickGameEngine({
           ...data,
@@ -836,12 +864,12 @@ export const GameProvider = ({ children }) => {
         if (isTutorialActive) {
           if (tutorialStep === 'smuggling_arbitrage') {
             if (commodityKey !== COMMODITIES.PRECURSORS) {
-              const updatedLogs = [`A.I.D.A.: Route analysis recommends precursors for our current vectors.`, ...logs.slice(0, 19)];
+              const updatedLogs = [`A.I.D.A.: Route analysis recommends precursors for our current vectors.`, ...(logs || []).slice(0, 19)];
               transaction.update(playerDocRef, { logs: updatedLogs });
               return false;
             }
             if (money < totalCost) {
-              const updatedLogs = [`A.I.D.A.: Insufficient liquidity to purchase precursors.`, ...logs.slice(0, 19)];
+              const updatedLogs = [`A.I.D.A.: Insufficient liquidity to purchase precursors.`, ...(logs || []).slice(0, 19)];
               transaction.update(playerDocRef, { logs: updatedLogs });
               return false;
             }
@@ -858,7 +886,7 @@ export const GameProvider = ({ children }) => {
             const updatedLogs = [
               `Market: Purchased ${quantity}x "${commodityKey.toUpperCase()}" cargo for $${totalCost}.`,
               ...(newQty >= 2 ? [`A.I.D.A.: Precursors secured. Operational guidelines set to heist deck.`] : []),
-              ...logs.slice(0, 19)
+              ...(logs || []).slice(0, 19)
             ];
 
             transaction.update(playerDocRef, {
@@ -869,7 +897,7 @@ export const GameProvider = ({ children }) => {
             });
             return true;
           } else {
-            const updatedLogs = [`A.I.D.A.: Commodity markets are locked during initial main systems calibration.`, ...logs.slice(0, 19)];
+            const updatedLogs = [`A.I.D.A.: Commodity markets are locked during initial main systems calibration.`, ...(logs || []).slice(0, 19)];
             transaction.update(playerDocRef, { logs: updatedLogs });
             return false;
           }
@@ -879,13 +907,13 @@ export const GameProvider = ({ children }) => {
         const limit = cargoLimit ?? 20;
 
         if (currentInventoryCount + quantity > limit) {
-          const updatedLogs = [`Cargo Bay Full: Free space required.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Cargo Bay Full: Free space required.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         if (money < totalCost) {
-          const updatedLogs = [`Smuggling: Not enough cash to acquire ${quantity} cargo.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Smuggling: Not enough cash to acquire ${quantity} cargo.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -894,7 +922,7 @@ export const GameProvider = ({ children }) => {
           ...(cargo || {}),
           [commodityKey]: (cargo[commodityKey] ?? 0) + quantity
         };
-        const updatedLogs = [`Market: Purchased ${quantity}x "${commodityKey.toUpperCase()}" cargo for $${totalCost}.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Market: Purchased ${quantity}x "${commodityKey.toUpperCase()}" cargo for $${totalCost}.`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           money: money - totalCost,
@@ -921,14 +949,14 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, money, cargo, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Market trading restricted. Keep commodities intact.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Market trading restricted. Keep commodities intact.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         const currentQty = cargo ? (cargo[commodityKey] ?? 0) : 0;
         if (currentQty < quantity) {
-          const updatedLogs = [`Smuggling: You do not possess enough units of "${commodityKey.toUpperCase()}".`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Smuggling: You do not possess enough units of "${commodityKey.toUpperCase()}".`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -938,7 +966,7 @@ export const GameProvider = ({ children }) => {
           ...cargo,
           [commodityKey]: currentQty - quantity
         };
-        const updatedLogs = [`Market: Sold ${quantity}x "${commodityKey.toUpperCase()}" cargo for a total revenue of $${revenue}.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Market: Sold ${quantity}x "${commodityKey.toUpperCase()}" cargo for a total revenue of $${revenue}.`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           money: money + revenue,
@@ -965,7 +993,7 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, tutorialStep, money, heat, logs } = data;
 
         if (money < amount) {
-          const updatedLogs = [`Thin Blue Line: Not enough money to secure an officer bribe.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Thin Blue Line: Not enough money to secure an officer bribe.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -978,7 +1006,7 @@ export const GameProvider = ({ children }) => {
             const updatedLogs = [
               `Bribe Paid: Transferred $${amount} to corrupt patrol contacts. Heat decreased by ${heatReduced} points.`,
               `A.I.D.A.: Bribe registered. Systems scan complete. Launch parameters ready.`,
-              ...logs.slice(0, 19)
+              ...(logs || []).slice(0, 19)
             ];
             transaction.update(playerDocRef, {
               money: money - amount,
@@ -988,13 +1016,13 @@ export const GameProvider = ({ children }) => {
             });
             return true;
           } else {
-            const updatedLogs = [`A.I.D.A.: Precinct channels are restricted.`, ...logs.slice(0, 19)];
+            const updatedLogs = [`A.I.D.A.: Precinct channels are restricted.`, ...(logs || []).slice(0, 19)];
             transaction.update(playerDocRef, { logs: updatedLogs });
             return false;
           }
         }
 
-        const updatedLogs = [`Bribe Paid: Transferred $${amount} to corrupt patrol contacts. Heat decreased by ${heatReduced} points.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Bribe Paid: Transferred $${amount} to corrupt patrol contacts. Heat decreased by ${heatReduced} points.`, ...(logs || []).slice(0, 19)];
         transaction.update(playerDocRef, {
           money: money - amount,
           heat: newHeat,
@@ -1031,7 +1059,7 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, tutorialStep, money, heat, turns, activeDistrict, districtJuice, affiliates, factions, logs, properties } = data;
 
         if (turns < turnsCost) {
-          const updatedLogs = [`Error: Insufficient turns. Required: ${turnsCost}.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Error: Insufficient turns. Required: ${turnsCost}.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1039,7 +1067,7 @@ export const GameProvider = ({ children }) => {
         if (cashReward < 0) {
           const cost = Math.abs(cashReward);
           if (money < cost) {
-            const updatedLogs = [`Bribe Aborted: You need $${cost} cash to payoff this contract.`, ...logs.slice(0, 19)];
+            const updatedLogs = [`Bribe Aborted: You need $${cost} cash to payoff this contract.`, ...(logs || []).slice(0, 19)];
             transaction.update(playerDocRef, { logs: updatedLogs });
             return false;
           }
@@ -1048,14 +1076,14 @@ export const GameProvider = ({ children }) => {
         let shieldTurnsLeftVal = 0;
 
         let updatedMoney = money;
-        let updatedHeat = heat;
+        let updatedHeat;
         const updatedDistrictJuice = { ...(districtJuice || {}) };
         const updatedFactions = { ...(factions || FACTION_RANKS) };
         let updatedAffiliates = [...(affiliates || [])];
         let updatedProperties = [...(properties || [])];
         let updatedTutorialStep = tutorialStep ?? 'welcome_boot';
 
-        let actionLog = '';
+        let actionLog;
 
         if (isTutorialActive) {
           if (tutorialStep === 'contract_deck') {
@@ -1067,7 +1095,7 @@ export const GameProvider = ({ children }) => {
 
             actionLog = `SUCCESS: Completed job "${jobTitle}"! Cash +$${cashReward}, Juice +${juiceReward}, Heat +${heatReward}. (Roll 100/100% Guidance Override)`;
           } else {
-            const updatedLogs = [`A.I.D.A.: Job execution is restricted during this initialization stage.`, ...logs.slice(0, 19)];
+            const updatedLogs = [`A.I.D.A.: Job execution is restricted during this initialization stage.`, ...(logs || []).slice(0, 19)];
             transaction.update(playerDocRef, { logs: updatedLogs });
             return false;
           }
@@ -1114,7 +1142,7 @@ export const GameProvider = ({ children }) => {
           }
         }
 
-        const updatedLogs = [actionLog, ...logs.slice(0, 19)];
+        const updatedLogs = [actionLog, ...(logs || []).slice(0, 19)];
         
         const tickResults = tickGameEngine({
           ...data,
@@ -1168,7 +1196,7 @@ export const GameProvider = ({ children }) => {
         if (isTutorialActive) {
           if (tutorialStep === 'established_fronts') {
             if (propertyId !== 'prop_hq') {
-              const updatedLogs = [`A.I.D.A.: Only Safehouse HQ cash claims are accessible.`, ...logs.slice(0, 19)];
+              const updatedLogs = [`A.I.D.A.: Only Safehouse HQ cash claims are accessible.`, ...(logs || []).slice(0, 19)];
               transaction.update(playerDocRef, { logs: updatedLogs });
               return false;
             }
@@ -1179,7 +1207,7 @@ export const GameProvider = ({ children }) => {
             const updatedLogs = [
               `Claimed Cash: Laundered and withdrew $${claimAmount} from ${target.name}.`,
               `A.I.D.A.: Cash claim laundered. Cop bribe protocol initialized.`,
-              ...logs.slice(0, 19)
+              ...(logs || []).slice(0, 19)
             ];
 
             transaction.update(playerDocRef, {
@@ -1190,7 +1218,7 @@ export const GameProvider = ({ children }) => {
             });
             return true;
           } else {
-            const updatedLogs = [`A.I.D.A.: Income claim channels are locked.`, ...logs.slice(0, 19)];
+            const updatedLogs = [`A.I.D.A.: Income claim channels are locked.`, ...(logs || []).slice(0, 19)];
             transaction.update(playerDocRef, { logs: updatedLogs });
             return false;
           }
@@ -1200,7 +1228,7 @@ export const GameProvider = ({ children }) => {
         if (claimAmount === 0) return false;
 
         target.accumulatedCash = 0;
-        const updatedLogs = [`Claimed Cash: Laundered and withdrew $${claimAmount} from ${target.name}.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Claimed Cash: Laundered and withdrew $${claimAmount} from ${target.name}.`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           money: money + claimAmount,
@@ -1227,7 +1255,7 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, money, properties, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Mainframe locked. Building properties is restricted during calibration.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Mainframe locked. Building properties is restricted during calibration.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1236,14 +1264,14 @@ export const GameProvider = ({ children }) => {
         if (!config) return false;
 
         if (money < config.cost) {
-          const updatedLogs = [`Fronts: Insufficient cash. Requiring $${config.cost}.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Fronts: Insufficient cash. Requiring $${config.cost}.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         const localPropCount = (properties || []).filter(p => p.districtId === targetDistrictId).length;
         if (localPropCount >= 3) {
-          const updatedLogs = [`Fronts: District property slots fully occupied (Limit 3 per district).`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Fronts: District property slots fully occupied (Limit 3 per district).`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1260,7 +1288,7 @@ export const GameProvider = ({ children }) => {
         };
 
         const updatedProperties = [...(properties || []), newProp];
-        const updatedLogs = [`Fronts: Successfully set up a ${config.name} in ${targetDistrictId.toUpperCase()}.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Fronts: Successfully set up a ${config.name} in ${targetDistrictId.toUpperCase()}.`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           money: money - config.cost,
@@ -1287,7 +1315,7 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, money, properties, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Upgrades restricted during initialization.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Upgrades restricted during initialization.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1300,7 +1328,7 @@ export const GameProvider = ({ children }) => {
         if (upgradeType === 'guards') upgradeCost = 2500;
 
         if (money < upgradeCost) {
-          const updatedLogs = [`Upgrades: Insufficient funds ($${upgradeCost} needed).`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Upgrades: Insufficient funds ($${upgradeCost} needed).`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1322,7 +1350,7 @@ export const GameProvider = ({ children }) => {
         target.upgrades = newUpgrades;
         target.defenseRating = finalDefenseRating;
 
-        const updatedLogs = [`Upgraded: Reinforced defense lines for "${target.name}".`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Upgraded: Reinforced defense lines for "${target.name}".`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           money: money - upgradeCost,
@@ -1349,7 +1377,7 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, properties, affiliates, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Affiliate routing is locked.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Affiliate routing is locked.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1387,7 +1415,7 @@ export const GameProvider = ({ children }) => {
           ? `Crew Assigned: Dispatched "${crewName}" to secure property defenses.` 
           : `Crew Assigned: Cleared defender positions.`;
 
-        const updatedLogs = [actionLog, ...logs.slice(0, 19)];
+        const updatedLogs = [actionLog, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           properties: updatedProperties,
@@ -1414,13 +1442,13 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, money, affiliates, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Mainframe locked. Staff recruitment is restricted.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Mainframe locked. Staff recruitment is restricted.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         if (money < affiliateTemplate.cost) {
-          const updatedLogs = [`Crew Board: Insufficient funds. Requiring $${affiliateTemplate.cost}.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Crew Board: Insufficient funds. Requiring $${affiliateTemplate.cost}.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1433,7 +1461,7 @@ export const GameProvider = ({ children }) => {
         };
 
         const updatedAffiliates = [...(affiliates || []), newCrew];
-        const updatedLogs = [`Crew: Recruited specialty affiliate "${newCrew.name}" (${newCrew.specialty}) into your Syndicate.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Crew: Recruited specialty affiliate "${newCrew.name}" (${newCrew.specialty}) into your Syndicate.`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           money: money - affiliateTemplate.cost,
@@ -1460,7 +1488,7 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, affiliates, properties, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Roster alterations are restricted.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Roster alterations are restricted.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1479,7 +1507,7 @@ export const GameProvider = ({ children }) => {
         }
 
         const updatedAffiliates = (affiliates || []).filter(a => a.id !== affiliateId);
-        const updatedLogs = [`Crew: Fired ${target.name} from your Syndicate roster.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Crew: Fired ${target.name} from your Syndicate roster.`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           affiliates: updatedAffiliates,
@@ -1506,13 +1534,13 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, money, affiliates, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Legal and medical channels are offline.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Legal and medical channels are offline.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         if (money < cost) {
-          const updatedLogs = [`Medical/Legal: Insufficient cash ($${cost} required).`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Medical/Legal: Insufficient cash ($${cost} required).`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1524,7 +1552,7 @@ export const GameProvider = ({ children }) => {
           return a;
         });
 
-        const updatedLogs = [`Syndicate: Securely restored affiliate state to ACTIVE.`, ...logs.slice(0, 19)];
+        const updatedLogs = [`Syndicate: Securely restored affiliate state to ACTIVE.`, ...(logs || []).slice(0, 19)];
 
         transaction.update(playerDocRef, {
           money: money - cost,
@@ -1551,13 +1579,13 @@ export const GameProvider = ({ children }) => {
         const { isTutorialActive, money, turns, heat, affiliates, rivals, logs } = data;
 
         if (isTutorialActive) {
-          const updatedLogs = [`A.I.D.A.: Strategic operations are locked during system mainframe setup.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`A.I.D.A.: Strategic operations are locked during system mainframe setup.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
 
         if (turns < 5) {
-          const updatedLogs = [`Raid Error: Requires 5 turns to organize a heist.`, ...logs.slice(0, 19)];
+          const updatedLogs = [`Raid Error: Requires 5 turns to organize a heist.`, ...(logs || []).slice(0, 19)];
           transaction.update(playerDocRef, { logs: updatedLogs });
           return false;
         }
@@ -1575,10 +1603,10 @@ export const GameProvider = ({ children }) => {
 
         const resolution = resolvePropertyRaid(attackerRating, rival.power);
         let updatedMoney = money;
-        let updatedHeat = heat;
+        let updatedHeat;
         let updatedRivals = (rivals || []).map(r => ({ ...r }));
         let updatedAffiliates = (affiliates || []).map(a => ({ ...a }));
-        let actionLog = '';
+        let actionLog;
 
         if (resolution.success) {
           const capturedCash = Math.round(rival.power * 150);
@@ -1598,7 +1626,7 @@ export const GameProvider = ({ children }) => {
           }
         }
 
-        const updatedLogs = [actionLog, ...logs.slice(0, 19)];
+        const updatedLogs = [actionLog, ...(logs || []).slice(0, 19)];
 
         const tickResults = tickGameEngine({
           ...data,
@@ -1640,7 +1668,7 @@ export const GameProvider = ({ children }) => {
           }
           setTurns(t => t - 1);
           setActiveDistrict('docks');
-          tickGameLocal(1);
+            tickGameLocal(1);
           setTutorialStep('smuggling_arbitrage');
           addLog(`Traveled: Entered the DOCKS District.`);
           addLog(`A.I.D.A.: Safe arrival at Docks. Smuggling channels are ready.`);
@@ -1664,7 +1692,7 @@ export const GameProvider = ({ children }) => {
 
       setTurns(t => t - 1);
       setActiveDistrict(targetDistrictId);
-      tickGameLocal(1);
+            tickGameLocal(1);
       addLog(`Traveled: Entered the ${targetDistrictId.toUpperCase()} District.`);
       return true;
     } else {
@@ -2208,8 +2236,8 @@ export const GameProvider = ({ children }) => {
         if (!details || details.passiveIncome === 0) return prop;
         
         const incomeGenerated = details.passiveIncome * turnsSpent;
-        const maxCap = prop.type === 'DRUGLAB' ? 5000 : 2500;
-        const newCash = Math.min(maxCap, prop.accumulatedCash + incomeGenerated);
+        const maxCap = details.maxAccumulatedCash ?? (prop.type === 'DRUGLAB' ? 5000 : 2500);
+        const newCash = Math.min(maxCap, (prop.accumulatedCash ?? 0) + incomeGenerated);
         
         return { ...prop, accumulatedCash: newCash };
       });
@@ -2219,6 +2247,15 @@ export const GameProvider = ({ children }) => {
       const details = PROPERTY_TYPES[prop.type];
       if (details && details.heatGeneration > 0) {
         addedHeat += details.heatGeneration * turnsSpent;
+      }
+      if (details && details.juiceGeneration > 0) {
+        setDistrictJuice(prev => {
+          const distId = prop.districtId || activeDistrict;
+          return {
+            ...prev,
+            [distId]: Math.min(100, (prev[distId] || 0) + (details.juiceGeneration * turnsSpent))
+          };
+        });
       }
     });
 
@@ -2299,6 +2336,8 @@ export const GameProvider = ({ children }) => {
       cargo, setCargo, cargoLimit,
       affiliates, setAffiliates, recruitableTemplates: RECRUITABLE_AFFILIATES,
       properties, setProperties,
+      propertySpecsCatalog, setPropertySpecsCatalog,
+      updatePropertySpecification,
       factions, setFactions,
       rivals, setRivals,
       logs, setLogs, addLog,

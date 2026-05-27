@@ -97,9 +97,6 @@ export const getCommodityPricesForDistrict = (districtId, turnCount = 0) => {
   const prices = {};
   
   // Custom multipliers based on district security and type
-  let buyMultiplier = 1.0;
-  let sellMultiplier = 1.0;
-  
   // Fluctuations based on turn count (sine wave model to look organic)
   const marketTide = Math.sin(turnCount * 0.15) * 0.12; // +/- 12% fluctuation over turns
 

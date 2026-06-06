@@ -342,12 +342,17 @@ button {
   left: 0;
   width: 100vw;
   height: 100vh;
-  background: rgba(3, 4, 6, 0.65);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  background: rgba(3, 4, 6, 0.72);
   z-index: 9990;
   pointer-events: auto; /* Absolutely intercepts outer clicks */
   animation: fadeIn 0.4s ease forwards;
+}
+
+/* Keeps persistent UI chrome (header, tab bar) visible above the scrim without focus effects.
+ * z-index intentionally non-!important so .glass-panel:has(.tutorial-highlight-focus) (9994) can override. */
+.tutorial-ui-elevated {
+  position: relative !important;
+  z-index: 9993;
 }
 
 .tutorial-highlight-focus {

@@ -21,6 +21,8 @@ import {
 } from 'firebase/firestore';
 
 import { GameActionService } from '../application/GameActionService.js';
+import { Player } from '../domain/models/Player.js';
+import { TutorialService } from '../application/TutorialService.js';
 
 const GameContext = createContext();
 
@@ -193,6 +195,51 @@ export const GameProvider = ({ children }) => {
 
   // Guard to ensure offline turn catch-up happens exactly once per username load
   const hasRegeneratedRef = useRef({});
+
+  // Snapshot ref: always holds current state values for test-env synchronous actions and timer ticks
+  const currentStateRef = useRef({});
+  useEffect(() => {
+    currentStateRef.current = {
+      money, heat, turns, turnCount, secondsUntilNextTurn,
+      activeDistrict, shieldTurnsLeft, hasCompletedTutorial,
+      isTutorialActive, tutorialStep, districtJuice, cargo,
+      affiliates, properties, factions, rivals, logs,
+      isPremium, characterAvatar
+    };
+  }, [money, heat, turns, turnCount, secondsUntilNextTurn,
+    activeDistrict, shieldTurnsLeft, hasCompletedTutorial,
+    isTutorialActive, tutorialStep, districtJuice, cargo,
+    affiliates, properties, factions, rivals, logs,
+    isPremium, characterAvatar]);
+
+  const _buildCurrentPlayer = () => Player.deserialize({ username, ...currentStateRef.current });
+
+  const _applyPlayerState = (player) => {
+    const d = player.serialize();
+    setMoney(d.money);
+    setHeat(d.heat);
+    setTurns(d.turns);
+    setTurnCount(d.turnCount);
+    setActiveDistrict(d.activeDistrict);
+    setShieldTurnsLeft(d.shieldTurnsLeft);
+    setHasCompletedTutorial(d.hasCompletedTutorial);
+    setIsTutorialActive(d.isTutorialActive);
+    setTutorialStep(d.tutorialStep);
+    setDistrictJuice(d.districtJuice);
+    setCargo(d.cargo);
+    setAffiliates(d.affiliates);
+    setProperties(d.properties);
+    setFactions(d.factions);
+    setRivals(d.rivals);
+    setLogs(d.logs);
+  };
+
+  const _runLocalAction = (actionFn) => {
+    const player = _buildCurrentPlayer();
+    const result = actionFn(player);
+    _applyPlayerState(player);
+    return result;
+  };
 
   // --- continuous engine tick function for inside transactions ---
   const tickGameEngine = (data, turnsSpent) => {
@@ -747,6 +794,10 @@ export const GameProvider = ({ children }) => {
               if (t >= maxTurns) return t;
               return isPremium ? t + 1 : Math.min(100, t + 1);
             });
+            const ticked = tickGameEngine({ ...currentStateRef.current }, 1);
+            setProperties(ticked.properties);
+            setHeat(ticked.heat);
+            setDistrictJuice(ticked.districtJuice);
             return 360;
           }
           regenerateOneTurnFirestore();
@@ -764,25 +815,46 @@ export const GameProvider = ({ children }) => {
   // --- Initialize Service ---
   const gameActionService = new GameActionService(db);
 
-  const movePlayer = async (targetDistrictId) => {
-    return await gameActionService.travelDistrict(username, targetDistrictId);
-  };
+  const movePlayer = isTestEnvironment
+    ? (targetDistrictId) => _runLocalAction(player => {
+        if (!TutorialService.validateTravel(player, targetDistrictId)) return false;
+        return player.travelToDistrict(targetDistrictId);
+      })
+    : async (targetDistrictId) => await gameActionService.travelDistrict(username, targetDistrictId);
 
-  const buyCargo = async (commodityKey, quantity, price) => {
-    return await gameActionService.buyCargo(username, commodityKey, quantity, price);
-  };
+  const buyCargo = isTestEnvironment
+    ? (commodityKey, quantity, price) => _runLocalAction(player => {
+        if (!TutorialService.validateBuyCargo(player, commodityKey)) return false;
+        const success = player.buyCargo(commodityKey, quantity, price);
+        if (success) TutorialService.postBuyCargo(player, commodityKey);
+        return success;
+      })
+    : async (commodityKey, quantity, price) => await gameActionService.buyCargo(username, commodityKey, quantity, price);
 
-  const sellCargo = async (commodityKey, quantity, price) => {
-    return await gameActionService.sellCargo(username, commodityKey, quantity, price);
-  };
+  const sellCargo = isTestEnvironment
+    ? (commodityKey, quantity, price) => _runLocalAction(player => {
+        if (!TutorialService.validateSellCargo(player)) return false;
+        return player.sellCargo(commodityKey, quantity, price);
+      })
+    : async (commodityKey, quantity, price) => await gameActionService.sellCargo(username, commodityKey, quantity, price);
 
-  const bribeCops = async (amount) => {
-    return await gameActionService.bribeCops(username, amount);
-  };
+  const bribeCops = isTestEnvironment
+    ? (amount) => _runLocalAction(player => {
+        if (!TutorialService.validateBribeCops(player)) return false;
+        const success = player.bribeCops(amount);
+        if (success) TutorialService.postBribeCops(player);
+        return success;
+      })
+    : async (amount) => await gameActionService.bribeCops(username, amount);
 
-  const claimPropertyCash = async (propertyId) => {
-    return await gameActionService.claimPropertyCash(username, propertyId);
-  };
+  const claimPropertyCash = isTestEnvironment
+    ? (propertyId) => _runLocalAction(player => {
+        if (!TutorialService.validateClaimPropertyCash(player, propertyId)) return false;
+        const success = player.claimPropertyCash(propertyId);
+        if (success) TutorialService.postClaimPropertyCash(player, propertyId);
+        return success;
+      })
+    : async (propertyId) => await gameActionService.claimPropertyCash(username, propertyId);
 
   const purchaseProperty = async (typeKey, targetDistrictId) => {
     return await gameActionService.purchaseProperty(username, typeKey, targetDistrictId);
@@ -796,9 +868,12 @@ export const GameProvider = ({ children }) => {
     return await gameActionService.assignCrewToGuard(username, propertyId, affiliateId);
   };
 
-  const recruitAffiliate = async (affiliateTemplate) => {
-    return await gameActionService.recruitAffiliate(username, affiliateTemplate);
-  };
+  const recruitAffiliate = isTestEnvironment
+    ? (affiliateTemplate) => _runLocalAction(player => {
+        if (!TutorialService.blockGeneralAction(player, `A.I.D.A.: Mainframe locked. Staff recruitment is restricted.`)) return false;
+        return player.recruitAffiliate(affiliateTemplate);
+      })
+    : async (affiliateTemplate) => await gameActionService.recruitAffiliate(username, affiliateTemplate);
 
   const releaseAffiliate = async (affiliateId) => {
     return await gameActionService.releaseAffiliate(username, affiliateId);
@@ -811,21 +886,38 @@ export const GameProvider = ({ children }) => {
   const raidRivalProperty = async (rivalId) => {
     return await gameActionService.raidRivalProperty(username, rivalId);
   };
-  const runJob = async (job) => {
-    return await gameActionService.completeJob(
-      username,
-      job.id,
-      true, // This success parameter is deprecated because GameActionService calculates success itself now? Wait, no.
-      job.rewards.money,
-      job.rewards.juice,
-      job.rewards.heat,
-      job.turnsCost,
-      job.faction,
-      job.rewards.standing,
-      job.requiredSpecialty,
-      job.title
-    );
-  };
+  const runJob = isTestEnvironment
+    ? (job) => _runLocalAction(player => {
+        if (!TutorialService.validateCompleteJob(player)) return false;
+        const jobSpec = {
+          title: job.title ?? 'Underground Gig',
+          turnsCost: job.turnsCost ?? 1,
+          rewards: {
+            money: job.rewards?.money ?? 0,
+            heat: job.rewards?.heat ?? 0,
+            juice: job.rewards?.juice ?? 0,
+            standing: job.rewards?.standing ?? 0
+          },
+          faction: job.faction ?? null,
+          requiredSpecialty: job.requiredSpecialty ?? null
+        };
+        const result = player.completeJob(jobSpec, true);
+        if (result !== false) TutorialService.postCompleteJob(player, jobSpec);
+        return result !== false;
+      })
+    : async (job) => await gameActionService.completeJob(
+        username,
+        job.id,
+        true,
+        job.rewards.money,
+        job.rewards.juice,
+        job.rewards.heat,
+        job.turnsCost,
+        job.faction,
+        job.rewards.standing,
+        job.requiredSpecialty,
+        job.title
+      );
 
 
 

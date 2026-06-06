@@ -25,6 +25,7 @@ export default defineConfig({
       '**/node_modules/**',
       '**/dist/**',
       '.worktrees/**',
+      'megalinter-reports/**',
       'tests/**',
       '**/.{idea,git,cache,output,temp}/**',
       '**/{karma,rollup,webpack,vite,vitest}.config.*'

@@ -44,7 +44,7 @@ export default function Navigation() {
   };
 
   return (
-    <header id="hud-navigation" className={`glass-panel ${isTutorialActive && tutorialStep === 'welcome_boot' ? 'tutorial-highlight-focus' : ''}`} style={{ borderRadius: '0 0 16px 16px', borderTop: 'none', padding: '16px 24px', marginBottom: '24px' }}>
+    <header id="hud-navigation" className={`glass-panel ${isTutorialActive ? (tutorialStep === 'welcome_boot' ? 'tutorial-highlight-focus' : 'tutorial-ui-elevated') : ''}`} style={{ borderRadius: '0 0 16px 16px', borderTop: 'none', padding: '16px 24px', marginBottom: '24px' }}>
       <div className="flex-row-center" style={{ gap: '20px', flexWrap: 'wrap' }}>
         
         {/* Title Logo */}

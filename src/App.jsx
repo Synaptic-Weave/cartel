@@ -69,7 +69,7 @@ function AppContent() {
 
       {/* Main Navigation Sub-Menu Tab Bar */}
       <div style={{ maxWidth: '1400px', width: '100%', margin: '0 auto 20px auto', padding: '0 20px' }}>
-        <div className="glass-panel" style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
+        <div className={`glass-panel ${isTutorialActive ? 'tutorial-ui-elevated' : ''}`} style={{ padding: '8px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
           
           {/* Tabs deck */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
